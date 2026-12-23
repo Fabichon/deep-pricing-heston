@@ -11,8 +11,7 @@ Le prix est homogène en (S, K). On travaille donc avec x = ln(S / K) et un stri
 
 from __future__ import annotations
 
-import math
-from typing import Optional, Tuple
+from typing import Tuple
 
 import torch
 
@@ -109,40 +108,3 @@ def simulate(
     )
     return payoff, geo, geo_given_vol
 
-
-def path_labels(
-    p: torch.Tensor,
-    n_paths: int,
-    seed: int,
-    derivatives: bool,
-    control: bool = True,
-    substeps: int = 1,
-    chunk_paths: int = 500_000,
-) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-    """
-    Labels d'entraînement : moyenne de `n_paths` chemins par option, et ses 8 dérivées si demandé.
-
-    Le contrôle conditionnel est appliqué avec beta = 1, sans rien estimer : il marche donc même avec un seul chemin.
-    """
-    generator = torch.Generator(p.device).manual_seed(seed)
-    y = torch.empty(len(p), device=p.device)
-    dy = torch.empty(len(p), 8, device=p.device) if derivatives else None
-    n_chunk = max(1, chunk_paths // n_paths)
-    for start in range(0, len(p), n_chunk):
-        q = p[start : start + n_chunk].detach().requires_grad_(derivatives)
-        total: torch.Tensor = torch.zeros(len(q), device=p.device)
-        remaining = n_paths
-        while remaining > 0:  # plus de chemins que la mémoire n'en permet : on cumule
-            m = min(remaining, chunk_paths)
-            z = torch.randn(N_DATES * substeps, 2, len(q), m, device=p.device, generator=generator)
-            with torch.set_grad_enabled(derivatives):
-                payoff, geo, geo_given_vol = simulate(q[:, None, :], z)
-                value = (payoff - (geo - geo_given_vol) if control else payoff).sum(1) / n_paths
-            if dy is not None:
-                grad = torch.autograd.grad(value.sum(), q)[0]
-                block = dy[start : start + n_chunk]
-                block.copy_(grad) if remaining == n_paths else block.add_(grad)
-            total += value.detach()
-            remaining -= m
-        y[start : start + n_chunk] = total
-    return y, dy

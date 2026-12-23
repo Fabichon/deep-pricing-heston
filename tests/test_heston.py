@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from heston import NAMES, feller_ok, path_labels, sample_parameters, simulate
+from heston import NAMES, feller_ok, sample_parameters, simulate
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 #        x    T    r     v0      kappa theta   xi   rho
@@ -88,23 +88,3 @@ def test_path_derivatives_match_finite_differences(point):
         mean, se = mean_se(grad[:, j] - diff)
         scale = float(grad[:, j].abs().mean())
         assert abs(mean) < 4 * se + 0.004 * scale, name
-
-
-def test_labels_average_paths_and_control_reduces_noise():
-    p = repeat(MILD, 20_000)
-    noisy, noisy_d = path_labels(p, 1, seed=1, derivatives=True, control=False)
-    clean, clean_d = path_labels(p, 1, seed=1, derivatives=True, control=True)
-    averaged, _ = path_labels(p, 16, seed=2, derivatives=False, control=True)
-    assert noisy_d.shape == clean_d.shape == (20_000, 8)
-    assert float(clean.std()) < 0.5 * float(noisy.std())
-    assert (clean_d.std(0) < noisy_d.std(0)).all()
-    assert float(averaged.std()) == pytest.approx(float(clean.std()) / 4, rel=0.1)
-    assert abs(float(clean.mean() - noisy.mean())) < 4 * float(noisy.std()) / math.sqrt(20_000)
-
-
-def test_labels_are_reproducible_and_do_not_depend_on_requesting_derivatives():
-    p = sample_parameters(500, torch.Generator(DEVICE).manual_seed(3), DEVICE)
-    with_d, _ = path_labels(p, 10, seed=5, derivatives=True)
-    without, none = path_labels(p, 10, seed=5, derivatives=False)
-    assert none is None
-    torch.testing.assert_close(with_d, without)
