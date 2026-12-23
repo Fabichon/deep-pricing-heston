@@ -3,13 +3,16 @@ Formules semi-analytiques sous Heston, par inversion de Fourier.
 
 Le logarithme de la moyenne géométrique est une combinaison linéaire des log-prix aux 50 dates. Sous Heston, sa
 fonction génératrice s'obtient par une récurrence affine, date par date, en partant de la dernière (Kim & Wee, 2014).
+
+La borne inférieure de l'option arithmétique (Fusai & Kyriakou, 2016) remplace l'exercice optimal par la condition
+« moyenne géométrique au-dessus d'un seuil ». On garde le meilleur seuil.
 """
 
 from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import Tuple
+from typing import Dict, Tuple
 
 import numpy as np
 import torch
@@ -90,3 +93,63 @@ def geometric_asian_call(
     d2 = log_mean / std
     price = forward * torch.special.ndtr(d2 + std) - torch.special.ndtr(d2) - integral
     return STRIKE * (torch.exp(-r * T) * price).squeeze(1)
+
+
+@torch.no_grad()
+def asian_lower_bound(
+    p: torch.Tensor, n_dates: int = N_DATES, n_nodes: int = 128, y_max: float = 20.0, n_thresholds: int = 48
+) -> Dict[str, torch.Tensor]:
+    """
+    Borne inférieure du Call arithmétique, strike 100, et sa dérivée `dx` par rapport à x = ln(S / K).
+
+    borne = e^(-rT) max_k E[(A - 1) 1{ln G > k}]. On inverse, comme pour le prix géométrique, le seul écart avec un
+    modèle à variance déterministe, où tout est gaussien. Le seuil optimal annule sa propre dérivée : `dx` s'obtient
+    donc à seuil fixe.
+    """
+    p = p.double()
+    x, T, r, v0, kappa, theta, xi, rho = (c[:, None, None] for c in p.unbind(1))
+    dt = T / n_dates
+    variance = _reference_variance(p, n_dates)
+    u, w = _nodes(variance, n_nodes, y_max)
+    s = 1j * u.unsqueeze(1)
+
+    # Transformées E[S_j / K * G^s] pour chaque date j, et E[G^s]. On remonte le temps : la ligne j s'ajoute quand on
+    # atteint sa date, à partir de la récurrence commune aux dates postérieures.
+    common_a, common_b = torch.zeros_like(s), torch.zeros_like(s)
+    rows_a, rows_b = s[:, :0], s[:, :0]
+    for i in range(n_dates, 0, -1):
+        exponent = s * (n_dates - i + 1) / n_dates
+        rows_a, rows_b = torch.cat([rows_a, common_a], dim=1), torch.cat([rows_b, common_b], dim=1)
+        step, rows_b = _riccati_step(exponent + 1.0, rows_b, dt, r, kappa, theta, xi, rho)
+        rows_a = rows_a + step
+        step, common_b = _riccati_step(exponent, common_b, dt, r, kappa, theta, xi, rho)
+        common_a = common_a + step
+    asset = torch.exp((s + 1.0) * x + rows_a + rows_b * v0).flip(1)
+    unit = torch.exp(s * x + common_a + common_b * v0)
+
+    # Mêmes quantités avec la variance déterministe
+    j = torch.arange(1, n_dates + 1, dtype=p.dtype, device=p.device)[None, :, None]
+    step_var = theta * dt + (v0 - theta) * torch.exp(-kappa * dt * (j - 1)) * (1 - torch.exp(-kappa * dt)) / kappa
+    weight = (n_dates - j + 1) / n_dates
+    covariance = torch.cumsum(weight * step_var, dim=1)  # Cov(ln S_j, ln G)
+    log_mean = (x + r * dt * j - 0.5 * torch.cumsum(step_var, dim=1)).mean(1, keepdim=True)
+    forward = torch.exp(x + r * dt * j)
+    total = variance.unsqueeze(2)
+    unit_ref = torch.exp(s * log_mean + 0.5 * s * s * total)
+    asset_gap = (asset - forward * torch.exp(s * covariance) * unit_ref).mean(1)
+    unit_gap = (unit - unit_ref).squeeze(1)
+
+    # Seuils : le meilleur est juste sous le strike, d'autant plus bas que la variance totale est grande
+    span = 0.35 * step_var.sum(1) + 1e-4
+    k = -span * torch.linspace(0.0, 1.0, n_thresholds, dtype=p.dtype, device=p.device)
+    kernel = torch.exp(-1j * u.unsqueeze(1) * k.unsqueeze(2)) * (w / (1j * u)).unsqueeze(1) / math.pi
+    std = torch.sqrt(variance)
+    d = (log_mean.squeeze(2) - k) / std
+    # Au-delà de 10 écarts-types, le noyau oscille plus vite que la grille : la correction, nulle en pratique, est omise
+    kernel = torch.where(d.unsqueeze(2).abs() < 10.0, kernel, 0.0)
+    asset_part = (forward * torch.special.ndtr(d.unsqueeze(1) + covariance / std.unsqueeze(2))).mean(1)
+    asset_part = asset_part + (kernel * asset_gap.unsqueeze(1)).real.sum(2)
+    unit_part = torch.special.ndtr(d) + (kernel * unit_gap.unsqueeze(1)).real.sum(2)
+    value, best = (asset_part - unit_part).max(1)
+    discount = STRIKE * torch.exp(-r * T)[:, 0, 0]
+    return {"price": discount * value, "dx": discount * asset_part.gather(1, best[:, None]).squeeze(1)}
