@@ -1,5 +1,7 @@
 # Options asiatiques sous Heston par *differential learning*
 
+*[English version](README.en.md)*
+
 Un réseau de neurones price une option asiatique sous volatilité stochastique et donne ses 8 sensibilités en **0,1 µs par option** (par lots d'un million, sur une RTX 3090). C'est **29 000 à 78 000 fois plus rapide** qu'un Monte Carlo optimisé de même précision pour le prix, et 96 000 à 244 000 fois pour le prix avec ses 8 dérivées, selon la graine d'entraînement. Face à une bonne approximation par Fourier, le rapport est d'environ 10 000.
 
 Troisième projet d'une série, après [Black-Scholes](https://github.com/Fabichon/deep-pricing-black-scholes) et les [options asiatiques](https://github.com/Fabichon/deep-pricing-asian-options).
