@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from heston import NAMES, feller_ok, sample_parameters, simulate
+from heston import NAMES, feller_ok, sample_parameters, simulate, simulate_euler
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 #        x    T    r     v0      kappa theta   xi   rho
@@ -88,3 +88,11 @@ def test_path_derivatives_match_finite_differences(point):
         mean, se = mean_se(grad[:, j] - diff)
         scale = float(grad[:, j].abs().mean())
         assert abs(mean) < 4 * se + 0.004 * scale, name
+
+
+def test_euler_and_qe_agree_on_the_price():
+    n = 400_000
+    euler = simulate_euler(repeat(HARD, n), normals(200, n, seed=1))
+    qe, _, _ = simulate(repeat(HARD, n), normals(50, n, seed=2))
+    (a, sa), (b, sb) = mean_se(euler), mean_se(qe)
+    assert abs(a - b) < 4 * math.hypot(sa, sb) + 0.02

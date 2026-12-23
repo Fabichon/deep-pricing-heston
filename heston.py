@@ -108,3 +108,22 @@ def simulate(
     )
     return payoff, geo, geo_given_vol
 
+
+
+def simulate_euler(p: torch.Tensor, z: torch.Tensor, n_dates: int = N_DATES) -> torch.Tensor:
+    """
+    Payoff avec le schéma d'Euler tronqué. Sert seulement à montrer pourquoi il ne convient pas ici : son prix est
+    correct, mais la dérivée de sqrt(v) n'est pas bornée près de zéro.
+    """
+    x, T, r, v0, kappa, theta, xi, rho = p.unbind(-1)
+    substeps = z.shape[0] // n_dates
+    dt = T / z.shape[0]
+    v, log_s, total = v0, torch.zeros_like(x), torch.zeros_like(x)
+    for i in range(z.shape[0]):
+        v_plus = v.clamp_min(0.0)
+        vol = torch.sqrt(v_plus * dt + 1e-12)
+        log_s = log_s + (r - 0.5 * v_plus) * dt + vol * (rho * z[i, 0] + torch.sqrt(1 - rho * rho) * z[i, 1])
+        v = v + kappa * (theta - v_plus) * dt + xi * vol * z[i, 0]
+        if (i + 1) % substeps == 0:
+            total = total + torch.exp(log_s)
+    return STRIKE * torch.exp(-r * T) * torch.relu(torch.exp(x) * total / n_dates - 1.0)
