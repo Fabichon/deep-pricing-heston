@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+.vscode/
+.idea/
+*.log
+*.pt
+quick_results/
+docs/superpowers/
+.superpowers/
