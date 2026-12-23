@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import pytest
 import torch
+from torch.optim.optimizer import register_optimizer_step_pre_hook
 
 from heston import NAMES, sample_parameters
+import model as model_module
 from model import Job, PricingNet, build_labels, predict, run_job
 from monte_carlo import monte_carlo
 
@@ -71,3 +73,32 @@ def test_labels_never_reuse_the_same_randomness_across_seeds():
 def test_unknown_kind_is_rejected():
     with pytest.raises(ValueError):
         build_labels(Job("autre", "conditional", seed=1, n_options=10, n_paths=1, n_updates=1), DEVICE)
+
+
+@pytest.mark.parametrize("kind", ["valeur", "diff"])
+def test_gradient_norm_is_bounded(kind, monkeypatch):
+    """Sans borne, un seul pic de gradient suffit à bloquer la sortie du réseau à zéro."""
+    norms = []
+
+    def record(optimizer, args, kwargs):
+        grads = [q.grad for group in optimizer.param_groups for q in group["params"]]
+        norms.append(float(torch.stack([g.norm() for g in grads]).norm()))
+
+    labels = model_module.build_labels
+
+    def with_outlier(job, device):
+        p, y, dy = labels(job, device)
+        y = y.clone()
+        y[0] = 1e6
+        return p, y, dy
+
+    monkeypatch.setattr(model_module, "build_labels", with_outlier)
+    p = sample_parameters(50, torch.Generator(DEVICE).manual_seed(0), DEVICE)
+    validation = {"p": p, "price": torch.ones(50, device=DEVICE), "dy": torch.ones(50, 8, device=DEVICE)}
+    hook = register_optimizer_step_pre_hook(record)
+    try:
+        run_job(Job(kind, "conditional", 1, 200, 1, 30, batch_size=200), validation, DEVICE)
+    finally:
+        hook.remove()
+    assert len(norms) == 30
+    assert max(norms) <= 1.0 + 1e-4

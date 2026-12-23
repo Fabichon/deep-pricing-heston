@@ -110,19 +110,24 @@ def plot_schemes(schemes: Dict[str, Any], path: Path) -> None:
         ax.set_xlabel(f"Lot de {_thousands(schemes['n_paths'])} chemins")
         ax.set_title(title)
     axes[0].axhline(schemes["reference_v0"], color=INK, linewidth=1.2, label="Différences finies")
-    axes[0].set_yscale("symlog", linthresh=100)
-    axes[0].legend(loc="lower left")
+    spread = max(abs(v - schemes["reference_v0"]) for v in schemes["euler"]["v0"])
+    if spread > 200:  # quelques lots d'Euler peuvent être très loin : échelle log au-delà de ±100
+        axes[0].set_yscale("symlog", linthresh=100)
     low, high = min(schemes["qe"]["price"]), max(schemes["qe"]["price"])
     axes[1].set_ylim(low - 2 * (high - low), high + 2 * (high - low))
+    for ax in axes:
+        ax.yaxis.set_major_formatter(FuncFormatter(_french))
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside upper center", ncols=3)
     _save(fig, path)
 
 
 def plot_benchmark(bench: Dict[str, Any], path: Path) -> None:
     """Précision du Monte Carlo selon le nombre de chemins, puis temps par option de chaque méthode."""
     fig, axes = plt.subplots(1, 2, figsize=(14, 5.2), layout="constrained")
-    price = bench["comparisons"]["price"]
+    price, color = bench["comparisons"]["price"], COLORS[bench["kind"]]
     axes[0].plot([c["n_paths"] for c in price["curve"]], [c["price"] for c in price["curve"]], "o-", color=INK, label="Monte Carlo + contrôle exact")
-    axes[0].axhline(bench["rmse"]["nn"]["price"], color=COLORS["diff"], label="Réseau différentiel")
+    axes[0].axhline(bench["rmse"]["nn"]["price"], color=color, label=f"Réseau, {LABELS[bench['kind']].lower()}")
     axes[0].axhline(bench["rmse"]["bound"]["price"], color=COLORS["bound"], linestyle="--", label="Borne inférieure (Fourier)")
     axes[0].set(xscale="log", yscale="log", xlabel="Chemins par option", ylabel="RMSE du prix (€, log)")
     axes[0].yaxis.set_major_formatter(FuncFormatter(_french))
@@ -131,7 +136,7 @@ def plot_benchmark(bench: Dict[str, Any], path: Path) -> None:
     rows = []
     for key, name in (("price", "Prix seul"), ("price_and_derivatives", "Prix + 8 dérivées")):
         entry = bench["comparisons"][key]
-        rows.append((f"{name}\nréseau", entry["nn_us"], COLORS["diff"], ""))
+        rows.append((f"{name}\nréseau", entry["nn_us"], color, ""))
         if key == "price":
             rows.append((f"{name}\nborne Fourier", bench["bound_us"], COLORS["bound"], ""))
         if entry["mc_us"] is not None:

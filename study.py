@@ -42,7 +42,7 @@ class Config:
     n_val: int = 1_000
     val_paths: int = 100_000
     n_test: int = 2_000
-    test_paths: int = 200_000
+    test_paths: int = 500_000
     n_timed: int = 1_000_000
     n_timed_mc: int = 1_000
     path_grid: Tuple[int, ...] = PATH_GRID
@@ -194,7 +194,8 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
     top_budget = max(cfg.budgets_s)
     outcomes = train_all([make_job(kind, *split, top_budget, cfg.seeds[0], cfg.n_updates, **s) for kind, split, s in trials])
     tuning = [
-        {"kind": kind, "control": split[0], "n_paths": split[1], **s, "val_price_rmse": history["val_price_rmse"]}
+        {"kind": kind, "control": split[0], "n_paths": split[1], **s,
+         "val_price_rmse": history["val_price_rmse"], "collapsed": history["collapsed"]}
         for (kind, split, s), (_, history) in zip(trials, outcomes)
     ]
     chosen: Dict[Tuple[str, str, int], Dict[str, float]] = {}
@@ -204,7 +205,6 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
             best = min(rows, key=lambda t: t["val_price_rmse"])
             chosen[(kind, *split)] = {key: best[key] for key in ("beta", "lr", "lam") if key in best}
         chosen[(kind, "none", 1)] = chosen[(kind, "conditional", 1)]
-    search_cost = sum(h["label_time_s"] + h["train_time_s"] for (k, _, _), (_, h) in zip(trials, outcomes) if k == "diff")
 
     # 4. Grille : budget x chemins par option x contrôle x réseau x graine
     print("\nGrille", flush=True)
@@ -220,32 +220,39 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
             {
                 "kind": kind, "control": control, "n_paths": m, "budget_s": budget, "seed": seed,
                 "n_options": job.n_options, "n_updates": job.n_updates, "val_price_rmse": history["val_price_rmse"],
-                "metrics": evaluate(model, p_test, reference),
+                "collapsed": history["collapsed"], "metrics": evaluate(model, p_test, reference),
             }
         )
 
     # 5. Réseaux finaux : meilleure répartition de chacun sur la validation, budget plus grand
     print("\nRéseaux finaux", flush=True)
-    split = {}
+    split, scores = {}, {}
     for kind in KINDS:
-        split[kind] = min(
-            splits,
-            key=lambda c: np.mean([
+        by_split = {
+            c: float(np.mean([
                 g["val_price_rmse"] for g in grid
                 if (g["kind"], g["control"], g["n_paths"], g["budget_s"]) == (kind, *c, top_budget)
-            ]),
-        )
-    main_job = make_job("diff", *split["diff"], cfg.final_budget_s, cfg.seeds[0], cfg.final_updates, **chosen[("diff", *split["diff"])])
+            ]))
+            for c in splits
+        }
+        split[kind] = min(by_split, key=by_split.get)
+        scores[kind] = by_split[split[kind]]
+    champion = min(scores, key=scores.get)  # celui qui affrontera le Monte Carlo, choisi sur la validation
+    search_cost = sum(h["label_time_s"] + h["train_time_s"] for (k, _, _), (_, h) in zip(trials, outcomes) if k == champion)
+    main_job = make_job(
+        champion, *split[champion], cfg.final_budget_s, cfg.seeds[0], cfg.final_updates, **chosen[(champion, *split[champion])]
+    )
     main_model, main_history = run_job(main_job, validation, device)  # seul sur le GPU : son temps sert au seuil de rentabilité
-    final_keys = [(kind, seed) for kind in KINDS for seed in cfg.seeds if (kind, seed) != ("diff", cfg.seeds[0])]
+    final_keys = [(kind, seed) for kind in KINDS for seed in cfg.seeds if (kind, seed) != (champion, cfg.seeds[0])]
     final_jobs = [make_job(k, *split[k], cfg.final_budget_s, seed, cfg.final_updates, **chosen[(k, *split[k])]) for k, seed in final_keys]
-    trained = {("diff", cfg.seeds[0]): (main_job, main_model, main_history)}
+    trained = {(champion, cfg.seeds[0]): (main_job, main_model, main_history)}
     trained.update({key: (job, *result) for key, job, result in zip(final_keys, final_jobs, run_jobs(final_jobs, validation, workers_per_gpu=1))})
     final = {}
     for kind in KINDS:
         job = trained[(kind, cfg.seeds[0])][0]
         final[kind] = {
             "control": job.control, "n_paths": job.n_paths, "n_options": job.n_options, "n_updates": job.n_updates,
+            "collapsed": [trained[(kind, seed)][2]["collapsed"] for seed in cfg.seeds],
             "runs": [evaluate(trained[(kind, seed)][1], p_test, reference) for seed in cfg.seeds],
         }
 
@@ -255,6 +262,8 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
     bench = run_benchmark(
         main_model, p_test, reference, fixed_cost, search_cost, cfg.n_timed, cfg.n_timed_mc, cfg.path_grid
     )
+
+    bench["kind"] = champion
 
     # 7. Graphiques et résumé
     save_dir.mkdir(parents=True, exist_ok=True)
@@ -280,6 +289,10 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
         "tuning": tuning,
         "chosen": [{"kind": k, "control": c, "n_paths": m, **settings} for (k, c, m), settings in chosen.items()],
         "grid": grid, "final": final, "benchmark": bench, "schemes": schemes,
+        "curves": {
+            name: {key: value.tolist() for key, value in curve.items()}
+            for name, curve in {"spot": {"spot": spot}, "reference": truth, **curves}.items()
+        },
         "n_params": sum(q.numel() for q in main_model.parameters()),
         "total_time_s": time.perf_counter() - started,
     }
@@ -304,6 +317,9 @@ def print_summary(summary: Dict[str, Any]) -> None:
     for name, c in summary["benchmark"]["comparisons"].items():
         if c["speedup"] is not None:
             print(f"{name} : ×{c['speedup']:,.0f} face au Monte Carlo à précision égale ({c['n_paths']:,} chemins)")
+    runs = [*summary["tuning"], *summary["grid"]]
+    collapsed = sum(run["collapsed"] for run in runs) + sum(sum(f["collapsed"]) for f in summary["final"].values())
+    print(f"Entraînements effondrés : {collapsed}")
     print(f"Durée totale : {summary['total_time_s'] / 60:.0f} min")
 
 

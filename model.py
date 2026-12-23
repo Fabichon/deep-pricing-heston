@@ -20,6 +20,7 @@ from heston import HIGH, LOW, STRIKE, sample_parameters
 from monte_carlo import path_labels
 
 KINDS = ("valeur", "diff")
+MAX_GRAD_NORM = 1.0  # un pic de gradient isolé peut bloquer la sortie positive à zéro
 
 
 class PricingNet(nn.Module):
@@ -135,6 +136,7 @@ def run_job(
             loss = loss + job.lam * ((grad - dy[index]).pow(2).mean(0) * dy_weight).mean()
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
         optimizer.step()
         schedule.step()
         if step % every == 0 or step == job.n_updates:
@@ -151,6 +153,7 @@ def run_job(
     scale = validation["dy"].pow(2).mean(0).sqrt()
     dy_rmse = (predict(model, validation["p"])["dy"] - validation["dy"]).pow(2).mean(0).sqrt()
     history["val_price_rmse"] = best
+    history["collapsed"] = not rmse < 3 * best  # l'erreur finale trahit une panne que `best_state` masquerait
     history["val_dy_rel"] = (dy_rmse / scale).tolist()
     return model, history
 
