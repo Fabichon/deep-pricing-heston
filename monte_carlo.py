@@ -19,6 +19,8 @@ from fourier import geometric_asian_call
 from heston import N_DATES, simulate
 
 CONTROLS = ("none", "conditional", "exact")
+CHUNK_PATHS = 1_000_000  # environ 7 Go avec les dérivées ; de plus petits lots sous-utilisent le GPU
+CHUNK_OPTIONS = 1_000
 
 
 def _exact(q: torch.Tensor, n_dates: int, derivatives: bool, n_nodes: int = 128) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
@@ -36,8 +38,8 @@ def path_labels(
     seed: int,
     derivatives: bool,
     control: str,
-    chunk_paths: int = 500_000,
-    chunk_options: int = 20_000,
+    chunk_paths: int = CHUNK_PATHS,
+    chunk_options: int = 4_000,
 ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
     """Labels d'entraînement : moyenne de `n_paths` chemins par option, et ses 8 dérivées si demandé."""
     if control not in CONTROLS:
@@ -98,7 +100,7 @@ def monte_carlo(
     gamma: bool = False,
     n_dates: int = N_DATES,
     substeps: int = 1,
-    chunk_paths: int = 500_000,
+    chunk_paths: int = CHUNK_PATHS,
     gamma_bump: float = 0.01,
 ) -> Dict[str, torch.Tensor]:
     """
@@ -109,7 +111,7 @@ def monte_carlo(
     """
     derivatives = derivatives or gamma
     generator = torch.Generator(p.device).manual_seed(seed)
-    n_chunk = max(1, chunk_paths // n_paths)
+    n_chunk = max(1, min(CHUNK_OPTIONS, chunk_paths))
     pieces: List[Dict[str, torch.Tensor]] = []
     for start in range(0, len(p), n_chunk):
         q = p[start : start + n_chunk]

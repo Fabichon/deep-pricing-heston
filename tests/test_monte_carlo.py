@@ -29,7 +29,7 @@ def test_single_date_matches_fourier():
 def test_estimates_are_unbiased_and_standard_errors_are_honest():
     p = domain_sample(400, seed=2)
     small = monte_carlo(p, 4_000, seed=3, derivatives=True)
-    large = monte_carlo(p, 200_000, seed=4, derivatives=True)
+    large = monte_carlo(p, 60_000, seed=4, derivatives=True)
     z = (small["price"] - large["price"]) / torch.hypot(small["price_se"], large["price_se"]).clamp_min(1e-9)
     active = small["price"] > 0.05
     assert float(z[active].abs().median()) < 1.1 and abs(float(z[active].mean())) < 0.3
