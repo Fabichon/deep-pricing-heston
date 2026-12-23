@@ -1,6 +1,6 @@
 # Options asiatiques sous Heston par *differential learning*
 
-Un réseau de neurones price une option asiatique sous volatilité stochastique et donne ses 8 sensibilités en **0,1 µs par option** (par lots d'un million, sur une RTX 3090). C'est environ **78 000 fois plus rapide** qu'un Monte Carlo optimisé de même précision pour le prix, et **244 000 fois** pour le prix avec ses 8 dérivées.
+Un réseau de neurones price une option asiatique sous volatilité stochastique et donne ses 8 sensibilités en **0,1 µs par option** (par lots d'un million, sur une RTX 3090). C'est **29 000 à 78 000 fois plus rapide** qu'un Monte Carlo optimisé de même précision pour le prix, et 96 000 à 244 000 fois pour le prix avec ses 8 dérivées, selon la graine d'entraînement. Face à une bonne approximation par Fourier, le rapport est d'environ 10 000.
 
 Troisième projet d'une série, après [Black-Scholes](https://github.com/Fabichon/deep-pricing-black-scholes) et les [options asiatiques](https://github.com/Fabichon/deep-pricing-asian-options).
 
@@ -11,8 +11,8 @@ La méthode de Huge et Savine (2020) entraîne un réseau sur **un seul chemin s
 **Réponse courte :**
 
 - Avec un seul chemin par option et des labels peu coûteux, apprendre les dérivées **divise l'erreur de prix par 2,8 à 3,1**.
-- Mais un seul chemin n'est pas la meilleure répartition. Avec une bonne variable de contrôle, **1 000 chemins sur moins d'options** font mieux, pour les deux réseaux.
-- Avec ces labels précis, les deux réseaux se valent sur le prix. Le différentiel garde l'avantage sur la plupart des dérivées.
+- La meilleure répartition **dépend du budget**. Avec 1 s de simulation, un seul chemin par option est le meilleur choix du différentiel pour les dérivées, et l'un des meilleurs pour le prix. Avec 10 s, **1 000 chemins bien contrôlés sur moins d'options** passent devant, pour les deux réseaux.
+- Avec ces labels précis, les deux réseaux se valent sur le prix. Le différentiel garde l'avantage sur la plupart des dérivées, mais pas sur Delta, où le réseau « prix seul » est meilleur.
 
 ![Erreur selon la répartition du budget](study.png)
 
@@ -38,7 +38,24 @@ Erreur sur 2 000 options de test, 10 s de simulation, moyenne sur 3 graines. Pri
 
 Les dérivées sont en erreur relative à leur amplitude. Le contrôle « gratuit » utilise le payoff géométrique sachant la variance ; le contrôle « exact » utilise le prix géométrique calculé par Fourier, plus précis mais plus coûteux.
 
-Le différentiel ne gagne pas partout : avec le contrôle gratuit et 1 000 chemins, ou le contrôle exact et un seul chemin, il fait moins bien. Dans ce second cas, le contrôle coûte bien plus cher que le chemin lui-même : le budget ne paie que 189 205 options, contre 67 661 768 avec le contrôle gratuit.
+Avec 1 s de simulation :
+
+| Contrôle | Chemins par option | Prix : prix seul | Prix : différentiel | 8 dérivées : prix seul | 8 dérivées : différentiel |
+|---|---|---|---|---|---|
+| gratuit | 1 | 0,073 € | **0,027 €** | 14,4 % | **4,7 %** |
+| gratuit | 10 | 0,059 € | **0,033 €** | 13,3 % | **8,6 %** |
+| gratuit | 100 | 0,107 € | **0,069 €** | **20,3 %** | 32,8 % |
+| gratuit | 1 000 | 0,089 € | **0,081 €** | **18,2 %** | 25,9 % |
+| gratuit | 10 000 | 0,090 € | **0,050 €** | 19,7 % | **11,6 %** |
+| exact | 1 | 0,240 € | **0,162 €** | 36,6 % | **25,0 %** |
+| exact | 10 | **0,093 €** | 0,102 € | 16,9 % | **15,6 %** |
+| exact | 100 | **0,044 €** | 0,054 € | **9,0 %** | 14,9 % |
+| exact | 1 000 | 0,030 € | **0,028 €** | 8,2 % | **7,1 %** |
+| exact | 10 000 | 0,046 € | **0,023 €** | 10,9 % | **6,0 %** |
+
+Un seul chemin par option (0,027 €) y fait jeu égal avec 1 000 chemins contrôlés (0,028 €) sur le prix pour le différentiel, et donne ses meilleures dérivées. Seule la répartition à 10 000 chemins fait mieux sur le prix (0,023 €).
+
+Le différentiel ne gagne pas partout. À 10 s, avec le contrôle gratuit et 1 000 chemins, ou le contrôle exact et un seul chemin, il fait moins bien. Avec un seul chemin, le contrôle exact coûte bien plus cher que le chemin lui-même : le budget ne paie que 189 205 options, contre 67 661 768 avec le contrôle gratuit.
 
 ### Réseaux finaux
 
@@ -72,14 +89,16 @@ Le concurrent est un Monte Carlo avec variable de contrôle exacte. On cherche l
 
 À lire avec ces précisions :
 
-- Le réseau mesuré est la première graine du différentiel. Son erreur de prix (0,0040 €) est la meilleure des trois ; la moyenne est de 0,0050 €.
+- Le réseau mesuré est la première graine du différentiel. Son erreur de prix (0,0040 €) est la meilleure des trois ; la moyenne est de 0,0050 €. Avec les deux autres graines, le rapport tombe à 59 000 et 29 000 pour le prix, et à 124 000 et 96 000 avec les dérivées (temps Monte Carlo supposé proportionnel au nombre de chemins).
 - Pour la seconde ligne, le Monte Carlo doit égaler le réseau sur les 9 quantités. C'est la dérivée en ρ, la plus bruitée, qui fixe le nombre de chemins : il est alors plus précis que le réseau sur les autres.
-- L'amortissement compte la génération des données et l'entraînement. En ajoutant la recherche des réglages, il passe à 1 234 000 et 184 000 options.
-- La borne inférieure par Fourier (Fusai et Kyriakou) se trompe de 0,0077 € sur le prix, un peu plus que le réseau, mais elle est plus précise sur Delta (0,0004). Elle prend 452 µs par option et ne demande aucun entraînement : pour quelques options, c'est le meilleur choix.
+- L'amortissement compte la génération des données et l'entraînement. En ajoutant les 40 essais de réglage de ce réseau, il passe à 1 234 000 et 184 000 options.
+- Les budgets ne comptent pas le jeu de validation, commun aux deux réseaux : 1 000 options à 100 000 chemins, soit environ 14 s de calcul. C'est plus que les budgets de 1 s et 10 s eux-mêmes. L'amortissement ne compte ni ce jeu, ni la grille à 3 graines, ni les réglages de l'autre réseau.
+- Les points à 200 000 chemins et le temps du Monte Carlo avec dérivées ont été mesurés après l'étude, avec le même test et les mêmes graines.
+- La borne inférieure par Fourier (Fusai et Kyriakou) se trompe de 0,0077 € sur le prix, un peu plus que le réseau, mais elle est plus précise sur Delta (0,0004). Elle prend 452 µs par option et ne demande aucun entraînement : face à elle, le réseau n'est amorti qu'à partir de 1 100 000 options.
 
 ## Deux difficultés rencontrées
 
-**Le schéma d'Euler donne le bon prix mais de mauvaises dérivées.** Quand la variance touche zéro, la dérivée de sa racine explose. Dans un cas où la condition de Feller est violée, la dérivée en v0 estimée par lots de 100 000 chemins a un écart-type de 12,1 avec Euler, contre 0,17 avec le schéma QE d'Andersen, pour une valeur de 28,7.
+**Le schéma d'Euler donne le bon prix mais de mauvaises dérivées.** Quand la variance touche zéro, la dérivée de sa racine explose. Dans un cas où la condition de Feller est violée, la dérivée en v0 estimée par lots de 100 000 chemins a un écart-type de 12,1 avec Euler, contre 0,17 avec le schéma QE d'Andersen, pour une valeur de 28,7. QE réduit fortement le problème sans le supprimer partout (voir les limites).
 
 ![Euler contre QE](schemes.png)
 
@@ -107,8 +126,9 @@ Le réseau a 3 couches de 256 neurones (134 145 paramètres) et une sortie toujo
 
 - Paramètres tirés uniformément, sans calibration sur des données de marché. Hors du domaine ci-dessus, le réseau n'a aucune garantie.
 - Strike, nombre de dates et type de payoff fixés à l'entraînement (le strike se ramène à 100 par homogénéité).
+- Quand la condition de Feller est très violée, les dérivées par chemin restent très bruitées, même avec QE. Avec κ = 0,5, θ = 0,01 et ξ = 1, la dérivée en v0 estimée par lots de 100 000 chemins varie de 27 à 60, pour une valeur d'environ 50. Les erreurs standard des dérivées y sont peu fiables.
 - Un seul pas de simulation par date. Avec 4 pas, l'écart de prix reste dans le bruit de la mesure, soit environ 0,004 € : un biais de cet ordre, proche de l'erreur des meilleurs réseaux, n'est pas exclu. Réseau et Monte Carlo partagent ce schéma.
-- Temps mesurés sur une seule machine.
+- Temps mesurés sur une seule machine. L'étude complète a tourné sur des cartes de 24 Go ; elle peut manquer de mémoire sur plus petit.
 
 ## Reproduire
 
@@ -130,7 +150,7 @@ python study.py           # étude complète, environ 2 h sur deux RTX 3090
 | `study.py` | Étude complète |
 | `benchmark.py`, `plots.py` | Comparaisons et graphiques |
 | `Deep_Pricing_Heston.ipynb` | Présentation pas à pas |
-| `results_summary.json` | Tous les chiffres de cette page |
+| `results_summary.json` | Résultats de l'étude |
 
 ## Références
 
