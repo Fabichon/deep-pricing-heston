@@ -195,7 +195,7 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
     outcomes = train_all([make_job(kind, *split, top_budget, cfg.seeds[0], cfg.n_updates, **s) for kind, split, s in trials])
     tuning = [
         {"kind": kind, "control": split[0], "n_paths": split[1], **s,
-         "val_price_rmse": history["val_price_rmse"], "collapsed": history["collapsed"]}
+         "val_price_rmse": history["val_price_rmse"], "early_stopped": history["early_stopped"]}
         for (kind, split, s), (_, history) in zip(trials, outcomes)
     ]
     chosen: Dict[Tuple[str, str, int], Dict[str, float]] = {}
@@ -220,7 +220,7 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
             {
                 "kind": kind, "control": control, "n_paths": m, "budget_s": budget, "seed": seed,
                 "n_options": job.n_options, "n_updates": job.n_updates, "val_price_rmse": history["val_price_rmse"],
-                "collapsed": history["collapsed"], "metrics": evaluate(model, p_test, reference),
+                "early_stopped": history["early_stopped"], "metrics": evaluate(model, p_test, reference),
             }
         )
 
@@ -252,7 +252,7 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
         job = trained[(kind, cfg.seeds[0])][0]
         final[kind] = {
             "control": job.control, "n_paths": job.n_paths, "n_options": job.n_options, "n_updates": job.n_updates,
-            "collapsed": [trained[(kind, seed)][2]["collapsed"] for seed in cfg.seeds],
+            "early_stopped": [trained[(kind, seed)][2]["early_stopped"] for seed in cfg.seeds],
             "runs": [evaluate(trained[(kind, seed)][1], p_test, reference) for seed in cfg.seeds],
         }
 
@@ -318,8 +318,8 @@ def print_summary(summary: Dict[str, Any]) -> None:
         if c["speedup"] is not None:
             print(f"{name} : ×{c['speedup']:,.0f} face au Monte Carlo à précision égale ({c['n_paths']:,} chemins)")
     runs = [*summary["tuning"], *summary["grid"]]
-    collapsed = sum(run["collapsed"] for run in runs) + sum(sum(f["collapsed"]) for f in summary["final"].values())
-    print(f"Entraînements effondrés : {collapsed}")
+    early_stopped = sum(run["early_stopped"] for run in runs) + sum(sum(f["early_stopped"]) for f in summary["final"].values())
+    print(f"Entraînements sauvés par l'arrêt précoce : {early_stopped}")
     print(f"Durée totale : {summary['total_time_s'] / 60:.0f} min")
 
 

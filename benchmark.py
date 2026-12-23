@@ -17,7 +17,7 @@ from heston import STRIKE, sample_parameters
 from model import predict
 from monte_carlo import monte_carlo
 
-PATH_GRID = (100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000)
+PATH_GRID = (100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000)
 
 
 def rmse(a: torch.Tensor, b: torch.Tensor) -> float:

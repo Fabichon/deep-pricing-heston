@@ -144,11 +144,11 @@ def plot_benchmark(bench: Dict[str, Any], path: Path) -> None:
     values = [row[1] for row in rows]
     axes[1].barh(range(len(rows)), values, color=[row[2] for row in rows], height=0.6)
     for y, (_, value, _, note) in enumerate(rows):
-        axes[1].text(value * 1.2, y, f"{value:.3g} µs{note}".replace(".", ","), va="center")
+        axes[1].text(value * 1.2, y, (f"{_thousands(value)} µs" if value >= 100 else f"{value:.2g} µs".replace(".", ",")) + note, va="center")
     axes[1].set_yticks(range(len(rows)), [row[0] for row in rows])
     axes[1].invert_yaxis()
     axes[1].set_xscale("log")
-    axes[1].set_xlim(min(values) / 3, max(values) * 100)
+    axes[1].set_xlim(min(values) / 3, max(values) * 1_000)
     axes[1].grid(axis="y", visible=False)
     axes[1].set_xlabel("Temps par option (µs, log)")
     axes[1].set_title("Vitesse (Monte Carlo : à la précision du réseau)")

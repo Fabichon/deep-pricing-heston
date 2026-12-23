@@ -153,7 +153,7 @@ def run_job(
     scale = validation["dy"].pow(2).mean(0).sqrt()
     dy_rmse = (predict(model, validation["p"])["dy"] - validation["dy"]).pow(2).mean(0).sqrt()
     history["val_price_rmse"] = best
-    history["collapsed"] = not rmse < 3 * best  # l'erreur finale trahit une panne que `best_state` masquerait
+    history["early_stopped"] = not rmse < 3 * best  # erreur finale bien pire : surapprentissage ou panne
     history["val_dy_rel"] = (dy_rmse / scale).tolist()
     return model, history
 
