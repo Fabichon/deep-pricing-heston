@@ -25,13 +25,14 @@ KINDS = ("valeur", "diff")
 class PricingNet(nn.Module):
     """MLP SiLU : 8 paramètres de `heston.NAMES` vers le prix pour un strike de 100, positif par construction."""
 
-    def __init__(self, y_mean: float, y_std: float, width: int = 256, depth: int = 3) -> None:
+    def __init__(self, y_mean: float, y_std: float, beta: float = 5.0, width: int = 256, depth: int = 3) -> None:
         super().__init__()
         low, high = torch.tensor(LOW), torch.tensor(HIGH)
         self.register_buffer("center", 0.5 * (low + high))
         self.register_buffer("scale", (high - low) / 12**0.5)  # écart-type d'une loi uniforme
         self.register_buffer("y_mean", torch.tensor(float(y_mean)))
         self.register_buffer("y_std", torch.tensor(float(y_std)))
+        self.register_buffer("beta", torch.tensor(float(beta)))  # raideur de la sortie positive près de zéro
         layers: List[nn.Module] = []
         size = len(LOW)
         for _ in range(depth):
@@ -41,7 +42,7 @@ class PricingNet(nn.Module):
 
     def forward(self, p: torch.Tensor) -> torch.Tensor:
         raw = self.net((p - self.center) / self.scale).squeeze(-1)
-        return F.softplus(raw * self.y_std + self.y_mean, beta=5.0)
+        return F.softplus(self.beta * (raw * self.y_std + self.y_mean)) / self.beta
 
 
 def predict(model: nn.Module, p: torch.Tensor, gamma: bool = False, batch_size: int = 100_000) -> Dict[str, torch.Tensor]:
@@ -72,6 +73,7 @@ class Job:
     n_updates: int
     lr: float = 5e-3
     lam: float = 0.1
+    beta: float = 5.0
     batch_size: int = 4_096
 
 
@@ -80,7 +82,7 @@ def build_labels(job: Job, device: torch.device) -> Tuple[torch.Tensor, torch.Te
     if job.kind not in KINDS:
         raise ValueError(f"Entraînement inconnu : {job.kind}")
     p = sample_parameters(job.n_options, torch.Generator(device).manual_seed(10_000 + job.seed), device)
-    y, dy = path_labels(p, job.n_paths, 20_000 + job.seed, derivatives=job.kind == "diff", control=job.control)
+    y, dy = path_labels(p, job.n_paths, 20_000 + job.seed, derivatives=job.kind == "diff", control=job.control, chunk_paths=500_000)
     return p, y, dy
 
 
@@ -95,13 +97,15 @@ def run_job(
     """
     t0 = time.perf_counter()
     p, y, dy = build_labels(job, device)
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
     y_mean, y_var = float(y.mean()), float(y.var())
     dy_weight = None if dy is None else 1.0 / dy.pow(2).mean(0).clamp_min(1e-12)
     _synchronize(device)
     label_time = time.perf_counter() - t0
 
     torch.manual_seed(job.seed)
-    model = PricingNet(y_mean, y_var**0.5).to(device)
+    model = PricingNet(y_mean, y_var**0.5, job.beta).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=job.lr, fused=device.type == "cuda")
     warmup = max(1, job.n_updates // 20)
     schedule = torch.optim.lr_scheduler.SequentialLR(
@@ -182,6 +186,7 @@ def run_jobs(
     for name in names:
         devices.put(name)
     arrays = {k: v.cpu().numpy() for k, v in validation.items()}
+    torch.cuda.empty_cache()  # rend aux processus fils la mémoire gardée en réserve
     results = []
     with ctx.Pool(min(len(names), len(jobs)), _init_worker, (arrays, devices)) as pool:
         for i, (state, history) in enumerate(pool.imap(_run_in_worker, jobs), 1):

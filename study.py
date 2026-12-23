@@ -26,6 +26,7 @@ from model import KINDS, Job, predict, run_job, run_jobs
 from monte_carlo import monte_carlo, path_labels
 
 QUICK_DIR = Path("quick_results")
+MAX_LABEL_VALUES = 2_000_000_000  # 8 Go par jeu de données : 9 valeurs par option, ou 17 avec les dérivées
 HARD_CASE = {"T": 1.0, "r": 0.03, "v0": 0.0625, "kappa": 2.0, "theta": 0.0625, "xi": 0.8, "rho": -0.8}
 
 
@@ -61,8 +62,8 @@ TINY = Config(  # tests automatiques, sans GPU
     path_grid=(50, 200), scheme_batches=3, scheme_paths=1_000,
 )
 TUNING = {
-    "valeur": [{"lr": lr} for lr in (1e-3, 2e-3, 5e-3, 1e-2)],
-    "diff": [{"lr": lr, "lam": lam} for lr in (2e-3, 5e-3) for lam in (0.1, 1.0)],
+    "valeur": [{"beta": beta, "lr": lr} for beta in (1.0, 5.0) for lr in (2e-3, 5e-3)],
+    "diff": [{"beta": beta, "lam": lam} for beta in (1.0, 5.0) for lam in (0.1, 1.0)],
 }
 
 
@@ -171,7 +172,9 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
     def make_job(kind: str, control: str, m: int, budget: float, seed: int, updates: int, **settings: float) -> Job:
         n_updates = updates if kind == "diff" else int(ratio * updates)
         affordable = int(budget / costs[(kind, control, m)])
-        n_options = max(20, min(affordable, n_updates * cfg.batch_size))  # inutile de générer ce qui ne sera pas vu
+        useful = n_updates * cfg.batch_size  # inutile de générer ce qui ne sera pas vu
+        storable = MAX_LABEL_VALUES // (17 if kind == "diff" else 9)
+        n_options = max(20, min(affordable, useful, storable))
         return Job(kind, control, seed, n_options, m, n_updates, batch_size=cfg.batch_size, **settings)
 
     done: Dict[Job, Tuple[torch.nn.Module, Dict[str, Any]]] = {}
@@ -199,7 +202,7 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
         for split in splits:
             rows = [t for t in tuning if (t["kind"], t["control"], t["n_paths"]) == (kind, *split)]
             best = min(rows, key=lambda t: t["val_price_rmse"])
-            chosen[(kind, *split)] = {key: best[key] for key in ("lr", "lam") if key in best}
+            chosen[(kind, *split)] = {key: best[key] for key in ("beta", "lr", "lam") if key in best}
         chosen[(kind, "none", 1)] = chosen[(kind, "conditional", 1)]
     search_cost = sum(h["label_time_s"] + h["train_time_s"] for (k, _, _), (_, h) in zip(trials, outcomes) if k == "diff")
 
@@ -237,7 +240,7 @@ def run_study(save_dir: Path | None = None, quick: bool = False) -> Dict[str, An
     final_keys = [(kind, seed) for kind in KINDS for seed in cfg.seeds if (kind, seed) != ("diff", cfg.seeds[0])]
     final_jobs = [make_job(k, *split[k], cfg.final_budget_s, seed, cfg.final_updates, **chosen[(k, *split[k])]) for k, seed in final_keys]
     trained = {("diff", cfg.seeds[0]): (main_job, main_model, main_history)}
-    trained.update({key: (job, *result) for key, job, result in zip(final_keys, final_jobs, run_jobs(final_jobs, validation))})
+    trained.update({key: (job, *result) for key, job, result in zip(final_keys, final_jobs, run_jobs(final_jobs, validation, workers_per_gpu=1))})
     final = {}
     for kind in KINDS:
         job = trained[(kind, cfg.seeds[0])][0]

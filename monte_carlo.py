@@ -39,7 +39,7 @@ def path_labels(
     derivatives: bool,
     control: str,
     chunk_paths: int = CHUNK_PATHS,
-    chunk_options: int = 4_000,
+    chunk_options: int = 2_000,
 ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
     """Labels d'entraînement : moyenne de `n_paths` chemins par option, et ses 8 dérivées si demandé."""
     if control not in CONTROLS:

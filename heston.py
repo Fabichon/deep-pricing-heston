@@ -26,7 +26,7 @@ PSI_CRITICAL = 1.5
 def sample_parameters(n: int, generator: torch.Generator, device: torch.device) -> torch.Tensor:
     """Tire n jeux de paramètres uniformes sur le domaine, dans l'ordre de `NAMES`."""
     low, high = torch.tensor(LOW, device=device), torch.tensor(HIGH, device=device)
-    return low + (high - low) * torch.rand(n, 8, device=device, generator=generator)
+    return torch.rand(n, 8, device=device, generator=generator).mul_(high - low).add_(low)
 
 
 def feller_ok(p: torch.Tensor) -> torch.Tensor:
